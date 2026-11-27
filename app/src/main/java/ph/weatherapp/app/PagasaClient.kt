@@ -39,13 +39,13 @@ object PagasaClient {
         return PagasaLive.regionalFeedJson(api, warnings, now)
     }
 
-    /** Heat index for the exact coordinates, today's hours. Null if PAGASA has nothing for today. */
+    /** Heat index for the exact coordinates, today's and the following days' hours, from the latest issuance. Null if PAGASA has nothing for today. */
     fun heat(place: Place, now: ZonedDateTime, timeoutMs: Int): String? {
-        val date = PagasaLive.issuanceDate(get("$HEAT/current-date", timeoutMs).first)
-            ?: throw IOException("iHeatMAP: no issuance date")
+        val current = get("$HEAT/current-date", timeoutMs).first
+        val date = PagasaLive.issuanceDate(current) ?: throw IOException("iHeatMAP: no issuance date")
         val q = "lat=${place.lat}&long=${place.lon}&issuance_date=" + URLEncoder.encode(date, "UTF-8")
         val pixel = get("$HEAT/pixel?$q", timeoutMs).first
-        return PagasaLive.heatFeedJson(date, pixel, place.name, now)
+        return PagasaLive.heatFeedJson(date, pixel, place.name, now, PagasaLive.issuanceTime(current))
     }
 
     // --- nearest forecast area, from where its cities/provinces are --------------------------

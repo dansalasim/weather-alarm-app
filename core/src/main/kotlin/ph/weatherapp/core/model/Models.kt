@@ -46,7 +46,16 @@ data class PagasaAdvisory(
     val heatIndexForecastC: Int? = null,         // PAGASA forecast heat index for the area
     val forecastRainLikely: Boolean? = null,     // from the regional text forecast, if parsed
     val skyCondition: String? = null,            // PAGASA's own words, shown on the card
+    /** PAGASA's rain wording reduced to a level: 0 unlikely, 1 possible, 2 likely, 3 very likely. */
+    val rainLevel: Int? = null,
+    val forecastTempMinC: Int? = null,           // PAGASA's own min/max for this window
+    val forecastTempMaxC: Int? = null,
+    /** Name of a tropical depression/storm/typhoon PAGASA says is affecting the area (signal or not). */
+    val tropicalCyclone: String? = null,
 ) {
+    /** A tropical cyclone is in play for this area: PAGASA prevails over every model. */
+    val cycloneInEffect: Boolean get() = tcwsLevel != null || tropicalCyclone != null
+
     fun isValidAt(t: ZonedDateTime): Boolean =
         !t.isBefore(issuedAt.minusHours(1)) && (validUntil == null || !t.isAfter(validUntil))
 }

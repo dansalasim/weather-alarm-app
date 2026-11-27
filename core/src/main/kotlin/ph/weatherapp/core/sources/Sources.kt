@@ -133,10 +133,58 @@ class OpenMeteoEnsemble(
     }
 }
 
+/**
+ * Meteoblue's hourly forecast (package "basic-1h"), one of the two primary day-to-day sources.
+ * Needs an API key from meteoblue.com; without one this source is simply not used.
+ * Times come in local time (tz=Asia/Manila); wind is asked for in km/h. No gusts in this package.
+ */
+class Meteoblue(private val apiKey: String) : WeatherSource {
+    override val id = "meteoblue"
+
+    override fun url(lat: Double, lon: Double) =
+        "https://my.meteoblue.com/packages/basic-1h?apikey=$apiKey&lat=${"%.4f".format(lat)}&lon=${"%.4f".format(lon)}" +
+            "&format=json&tz=Asia%2FManila&windspeed=kmh&forecast_days=3"
+
+    override fun parse(json: String, fetchedAt: ZonedDateTime): SourceForecast {
+        val root = Json.parseToJsonElement(json).jsonObject
+        root["error_message"]?.let { if (it !is JsonNull) error("Meteoblue: ${it.jsonPrimitive.content}") }
+        val h = root["data_1h"]?.jsonObject ?: error("Meteoblue: no 'data_1h' block")
+        // "2026-11-27 13:00" in the location's local time (offset given in metadata, else Manila).
+        val offsetH = root["metadata"]?.jsonObject?.dbl("utc_timeoffset")
+        val zone = offsetH?.let { java.time.ZoneOffset.ofTotalSeconds((it * 3600).toInt()) } ?: MANILA
+        val times = h.arr("time").map {
+            LocalDateTime.parse(it.jsonPrimitive.content.trim().replace(' ', 'T')).atZone(zone).withZoneSameInstant(MANILA)
+        }
+        val temp = h.arr("temperature")
+        val hum = h.arr("relativehumidity")
+        val pop = h.arr("precipitation_probability")
+        val wind = h.arr("windspeed")
+        val points = times.indices.map { i ->
+            HourlyPoint(
+                time = times[i],
+                rainChancePct = pop.num(i)?.toInt(),
+                tempC = temp.num(i),
+                windKph = wind.num(i),
+                gustKph = null,
+                humidityPct = hum.num(i)?.toInt(),
+            )
+        }
+        return SourceForecast(id, fetchedAt, points)
+    }
+}
+
 val EcmwfEnsemble = OpenMeteoEnsemble("ecmwf", "ecmwf_ifs025")
 val GfsEnsemble = OpenMeteoEnsemble("gfs", "gfs025")
 
-val ALL_SOURCES: List<WeatherSource> = listOf(EcmwfEnsemble, GfsEnsemble, OpenMeteo, MetNorway)
+/**
+ * Every source, primary first: ECMWF and Meteoblue (when a key is set), then the others,
+ * which are used only when both primaries are missing (see SourcePriority).
+ */
+fun sourcesFor(meteoblueKey: String?): List<WeatherSource> =
+    listOfNotNull(EcmwfEnsemble, meteoblueKey?.takeIf { it.isNotBlank() }?.let { Meteoblue(it) },
+        GfsEnsemble, OpenMeteo, MetNorway)
+
+val ALL_SOURCES: List<WeatherSource> = sourcesFor(null)
 
 private fun JsonObject.arr(k: String): JsonArray = this[k]?.jsonArray ?: JsonArray(emptyList())
 private fun JsonArray.num(i: Int): Double? = getOrNull(i)?.let { if (it is JsonNull) null else it.jsonPrimitive.doubleOrNull }

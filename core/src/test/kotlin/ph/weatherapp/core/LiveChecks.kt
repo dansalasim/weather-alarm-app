@@ -75,6 +75,12 @@ fun main() {
     t("heat: only today's hours", heat?.hourlyC == mapOf(8 to 29, 11 to 33, 14 to 31))
     t("heat: peak 33 at 11", heat?.peakC == 33 && heat.peakHour == 11)
     t("heat: compact date format", PagasaLive.parseDay("20261103") == mnl(3, 0).toLocalDate())
+    t("heat: tomorrow kept from the same issuance", heat?.hourlyFor(mnl(4, 0).toLocalDate()) == mapOf(11 to 34))
+    t("heat: yesterday dropped", heat?.byDate?.keys?.none { it == mnl(2, 0).toLocalDate() } == true)
+    t("heat: issuance carried, issue time not invented", heat?.issuanceDate == mnl(3, 0).toLocalDate() && heat.issuanceTime == null)
+    t("heat: issue time kept when iHeatMAP gives one", PagasaLive.issuanceTime(
+        """{"latest_issuance_date":"2026-11-03","issued_at":"2026-11-03 04:12"}""") == "2026-11-03 04:12")
+    t("heat: no time field → none", PagasaLive.issuanceTime("""{"latest_issuance_date":"2026-11-03"}""") == null)
     t("heat: nothing for today → null", PagasaLive.heatFeedJson("2026-11-02", """{"values":[{"date":"2026-11-02","time":"12:00","value":33}]}""", "x", mnl(3, 5)) == null)
 
     // --- Heat card: PAGASA first, models otherwise; today until 6 PM, then tomorrow
@@ -83,8 +89,28 @@ fun main() {
     t("heat card: PAGASA peak 35 at 1 PM", day?.peakC == 35 && day.peakHour == 13 && day.fromPagasa)
     t("heat card: extreme caution 11 AM–2 PM", day?.level == HeatIndexLevel.EXTREME_CAUTION && day.topFrom == 11 && day.topTo == 14)
     val pts = (0..47).map { h -> HourlyPoint(mnl(5, 0).plusHours(h.toLong()), 10, 32.0, 5.0, 8.0, 70) }
-    val evening = ph.weatherapp.core.engine.HeatDays.forecast(mnl(5, 19), hi, listOf(SourceForecast("m", mnl(5, 0), pts)))
-    t("heat card: after 6 PM shows tomorrow from models", evening?.date == mnl(6, 0).toLocalDate() && !evening.fromPagasa && evening.peakC >= 33)
+    val hotPts = pts.map { it.copy(tempC = 36.0) }
+    val evening = ph.weatherapp.core.engine.HeatDays.forecast(mnl(5, 19), hi,
+        listOf(SourceForecast("gfs", mnl(5, 0), hotPts), SourceForecast("ecmwf", mnl(5, 0), pts)))
+    t("heat card: no PAGASA for tomorrow → ECMWF estimate (GFS ignored)", evening?.date == mnl(6, 0).toLocalDate() &&
+        !evening.fromPagasa && evening.modelSources == listOf("ecmwf") && evening.peakC in 33..41)
+    val onlyGfs = ph.weatherapp.core.engine.HeatDays.forecast(mnl(5, 19), hi, listOf(SourceForecast("gfs", mnl(5, 0), pts)))
+    t("heat card: other models only when ECMWF and Meteoblue are missing", onlyGfs?.modelSources == listOf("gfs"))
+    val hi2 = hi.copy(issuanceDate = mnl(5, 0).toLocalDate(), issuanceTime = "4:30 AM",
+        byDate = mapOf(mnl(6, 0).toLocalDate() to mapOf(10 to 36, 12 to 42)))
+    val tomorrow = ph.weatherapp.core.engine.HeatDays.forecast(mnl(5, 19), hi2, listOf(SourceForecast("ecmwf", mnl(5, 0), pts)))
+    t("heat card: after 6 PM tomorrow comes from PAGASA (same issuance as the advisory)", tomorrow?.fromPagasa == true &&
+        tomorrow.peakC == 42 && tomorrow.level == HeatIndexLevel.DANGER && tomorrow.issuanceTime == "4:30 AM")
+    // Feed round trip with hourlyByDate (what the CDRRMO advisory task publishes)
+    val feedHeat = """{"part":"heatIndex","issuedAt":"2026-11-05T05:51:00+08:00","issuanceDate":"2026-11-05","issuanceTime":null,
+      "location":"Brgy. Sunrise Village","date":"2026-11-05","hourlyC":{"8":30,"12":36},
+      "hourlyByDate":{"2026-11-05":{"8":30,"12":36},"2026-11-06":{"9":33,"13":37}}}"""
+    val fh = PagasaFeedJson.parse("x", null, feedHeat, mnl(5, 6)).heatIndex
+    t("feed: hourlyByDate read", fh?.hourlyFor(mnl(6, 0).toLocalDate()) == mapOf(9 to 33, 13 to 37) &&
+        fh.issuanceDate == mnl(5, 0).toLocalDate())
+    val tomorrowWin = ForecastWindow(WindowKind.DAY, mnl(6, 6), mnl(6, 18))
+    val advT = PagasaFeed("x", null, fh, Warnings(), mnl(5, 6)).toAdvisory(tomorrowWin)
+    t("advisory: tomorrow's daytime window gets PAGASA's 37", advT.heatIndexForecastC == 37)
 
     println(if (nok == 0) "All live checks passed" else "$nok live check(s) FAILED")
     if (nok > 0) kotlin.system.exitProcess(1)

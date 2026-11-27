@@ -17,6 +17,10 @@ android {
         targetSdk = 36
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
+        // Meteoblue (primary source with ECMWF). Key from the METEOBLUE_API_KEY secret / env or
+        // gradle property; when empty the app runs on ECMWF alone (then PAGASA, then other models).
+        val meteoblueKey = System.getenv("METEOBLUE_API_KEY") ?: (project.findProperty("meteoblueApiKey") as String?) ?: ""
+        buildConfigField("String", "METEOBLUE_API_KEY", "\"" + meteoblueKey.replace("\"", "") + "\"")
     }
 
     // Debug: a fixed key, so each test APK installs over the previous one.

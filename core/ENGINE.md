@@ -13,19 +13,35 @@ Pure Kotlin with no Android dependencies, so it drops straight into the Android 
 | `premium/Plans.kt` | ₱99/month, ₱949/year with 7-day trial; free vs premium features |
 | `test/.../CoreChecks.kt` | 24 checks covering all of the above |
 
-## PAGASA rules
-1. **Warnings always win**, setting minimum values:
-   - Signal No. 1–5: rain at least 80%, and wind at least the signal's lower bound (39 / 62 / 89 / 118 / 185 km/h).
-   - Rainfall warning: rain at least 70% for yellow, 85% for orange, 95% for red.
-   - Thunderstorm advisory: rain at least 60%.
-2. **Heat index:** PAGASA's forecast replaces the computed value.
-3. **When sources disagree** (Low confidence) and there's no warning, PAGASA's text forecast decides: "rain likely" raises rain to at least 60%, and "rain unlikely" caps it at 30%.
-4. **When sources agree,** the median stands.
+## Source priority (Nov 2026)
+The same rule is used by the app and by the CDRRMO infographic tasks.
 
-Every change PAGASA makes is recorded in `pagasaOverrides`, so the app can show something like "Adjusted per PAGASA."
+| What | Primary | Secondary | Last resort |
+|---|---|---|---|
+| **Heat index** | PAGASA iHeatMAP (City of Isabela: Brgy. Sunrise Village) | ECMWF + Meteoblue estimate | other models |
+| **Day-to-day weather** (rain, temperature, wind) | ECMWF + Meteoblue (median) | PAGASA regional forecast | GFS, MET Norway, Open-Meteo |
+| **Tropical depressions, storms, typhoons** | PAGASA, always | | |
+
+- `SourcePriority` in `engine/Consolidator.kt` lists the primary models. Each value comes from the
+  highest tier that has it; the sources actually used are in `WindowForecast.sourcesUsed` and shown as
+  "Based on ECMWF + Meteoblue" on the forecast card.
+- PAGASA as secondary: its wording becomes a rain chance (unlikely 20%, possible 40%, likely 70%,
+  very likely 90%) and its min/max temperature is used.
+- Tropical cyclone (a wind signal for the area, or a named cyclone in the feed's
+  `warnings.tropicalCyclone`): PAGASA's wording and temperatures replace the models, in both directions.
+- Official warnings still set minimum values: Signal No. 1–5 → rain ≥ 80% and wind ≥ 39 / 62 / 89 /
+  118 / 185 km/h; heavy rainfall warning → rain ≥ 70 / 85 / 95%; thunderstorm advisory → rain ≥ 60%.
+- Meteoblue needs an API key (`METEOBLUE_API_KEY` repository secret, or `-PmeteoblueApiKey=...`).
+  Without one the app runs on ECMWF as the only primary.
+
+### Heat index: one issuance everywhere
+The app reads iHeatMAP's **latest issuance**, the same one the 5:50 AM Heat Index Advisory and the
+nightly "Tomorrow's Weather" infographic use, and keeps every day in it (`hourlyByDate`), so after 6 PM
+tomorrow's heat also comes from PAGASA, not from a model. The heat card shows the issuance
+("DOST-PAGASA iHeatMAP · issuance Fri, Nov 27"), plus PAGASA's issue time when iHeatMAP publishes one.
 
 ## Thresholds to tune after the field test
-- `Consolidator.Config`: agreement spreads (20 / 40 points for rain, 2 / 4 °C for temperature)
+- `Consolidator.Config`: agreement spreads (confidence only; no longer changes values) (20 / 40 points for rain, 2 / 4 °C for temperature)
 - `Recommender`: rain at 40% and 70%, wind at 25 and 39 km/h, cool night at 22 °C
 
 ## PAGASA layer (v0.2)

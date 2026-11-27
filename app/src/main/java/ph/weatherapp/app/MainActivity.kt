@@ -986,6 +986,17 @@ private fun heatStyle(level: HeatIndexLevel): HeatStyle = when (level) {
 
 private fun hourLabel(h: Int) = "${(h % 12).let { if (it == 0) 12 else it }} ${if (h < 12) "AM" else "PM"}"
 
+/** Display name for a forecast source id. */
+internal fun sourceName(id: String): String = when (id) {
+    "ecmwf" -> "ECMWF"
+    "meteoblue" -> "Meteoblue"
+    "gfs" -> "GFS"
+    "met-norway" -> "MET Norway"
+    "open-meteo" -> "Open-Meteo"
+    "pagasa" -> "PAGASA"
+    else -> id
+}
+
 @Composable
 internal fun HeatCard(h: HeatDay, lang: Lang) {
     val level = h.level ?: return          // below 27°C: not hazardous, no card
@@ -1051,10 +1062,21 @@ internal fun HeatCard(h: HeatDay, lang: Lang) {
                 }
             }
         }
-        if (!h.fromPagasa) {
+        if (h.fromPagasa) {
+            // Same iHeatMAP issuance as the CDRRMO Heat Index Advisory, so the numbers match it.
+            val issued = h.issuanceDate?.let { d ->
+                d.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", java.util.Locale.ENGLISH)) +
+                    (h.issuanceTime?.let { " · $it" } ?: "")
+            }
             Text(
-                if (en) "Estimated from forecast models; PAGASA's heat index not available yet."
-                else "Tantiya mula sa forecast models; wala pang heat index ng PAGASA.",
+                "DOST-PAGASA iHeatMAP" + (issued?.let { if (en) " · issuance $it" else " · inilabas $it" } ?: ""),
+                color = st.fg.copy(alpha = 0.8f), fontSize = 11.sp,
+            )
+        } else {
+            val models = h.modelSources.joinToString(" + ") { sourceName(it) }.ifBlank { "forecast models" }
+            Text(
+                if (en) "Estimated from $models; PAGASA's heat index not available yet."
+                else "Tantiya mula sa $models; wala pang heat index ng PAGASA.",
                 color = st.fg.copy(alpha = 0.8f), fontSize = 11.sp,
             )
         }
@@ -1110,6 +1132,16 @@ internal fun HeroCard(f: WindowForecast, lang: Lang, partial: Boolean) {
 
         // PAGASA wording
         f.pagasa?.skyCondition?.let { PagasaLine(it) }
+
+        // Which sources the numbers came from (ECMWF + Meteoblue first; PAGASA for cyclones)
+        if (f.sourcesUsed.isNotEmpty()) {
+            val cyclone = f.pagasa?.takeIf { it.cycloneInEffect }
+            Text(
+                (if (en) "Based on " else "Batay sa ") + f.sourcesUsed.joinToString(" + ") { sourceName(it) } +
+                    (cyclone?.let { if (en) " · tropical cyclone: PAGASA prevails" else " · bagyo: PAGASA ang sinusunod" } ?: ""),
+                color = Muted, fontSize = 11.sp,
+            )
+        }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 

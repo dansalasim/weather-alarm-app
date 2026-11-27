@@ -4,16 +4,34 @@ import ph.weatherapp.core.model.*
 import kotlin.math.roundToInt
 
 /**
- * Turns several sources' hourly data into one 12-hour window forecast.
+ * Source priority (CDRRMO Isabela City rule, Nov 2026):
+ *  1. Heat index: PAGASA iHeatMAP first; ECMWF and Meteoblue only when PAGASA has none.
+ *  2. Day-to-day weather (rain, temperature, wind): ECMWF and Meteoblue first; PAGASA second
+ *     (used when neither model is available); the other models (GFS, MET Norway, Open-Meteo)
+ *     only when both of those are missing.
+ *  3. Tropical depressions, storms and typhoons: PAGASA always prevails.
+ * Official PAGASA warnings (wind signal, heavy rainfall warning, thunderstorm advisory) still set
+ * minimum values, because they are hazards, not day-to-day forecasts.
+ */
+object SourcePriority {
+    val PRIMARY: List<String> = listOf("ecmwf", "meteoblue")
+    fun isPrimary(id: String) = id in PRIMARY
+
+    /** PAGASA's rain wording as a chance, for when PAGASA has to stand in for the models. */
+    fun pagasaRainPct(level: Int): Int = when (level) { 0 -> 20; 1 -> 40; 2 -> 70; else -> 90 }
+}
+
+/**
+ * Turns several sources' hourly data into one window forecast.
  *
  * Steps:
  *  1. For each source, summarize its hours inside the window. Rain chance for an ensemble =
  *     share of runs with at least [Config.blockRainMm] of rain in the WHOLE block (so drizzle
  *     and single wet hours don't count); other sources use their highest hourly chance.
- *  2. Combine sources with the MEDIAN, so one wild source can't drag the result.
- *  3. Measure how much the sources agree → confidence.
- *  4. Apply PAGASA: warnings set minimum values, and when the sources
- *     disagree badly, PAGASA's own forecast decides.
+ *  2. Each value comes from the highest tier that has it (see [SourcePriority]); within a tier,
+ *     sources are combined with the MEDIAN.
+ *  3. Agreement across all models → confidence.
+ *  4. PAGASA: tropical cyclones prevail; warnings set minimum values.
  */
 class Consolidator(private val cfg: Config = Config()) {
 
@@ -45,19 +63,47 @@ class Consolidator(private val cfg: Config = Config()) {
         val advisory = pagasa?.takeIf { it.isValidAt(window.start) || it.isValidAt(window.end.minusHours(1)) }
         if (summaries.isEmpty() && advisory == null) return null
 
-        var rain = median(summaries.mapNotNull { it.rainMax?.toDouble() })?.roundToInt() ?: 0
-        val tMin = median(summaries.mapNotNull { it.tempMin })
-        val tMax = median(summaries.mapNotNull { it.tempMax })
-        var wind = median(summaries.mapNotNull { it.windMax })?.roundToInt() ?: 0
-        val gust = median(summaries.mapNotNull { it.gustMax })?.roundToInt()
-        var heat = if (window.kind == WindowKind.DAY)
-            median(summaries.mapNotNull { it.heatIndexMax })?.roundToInt() else null
-
-        val confidence = confidenceOf(summaries)
+        val primary = summaries.filter { SourcePriority.isPrimary(it.sourceId) }
+        val others = summaries.filterNot { SourcePriority.isPrimary(it.sourceId) }
         val notes = mutableListOf<String>()
+        val used = linkedSetOf<String>()
+
+        /** Median of the primary models' values, else of the other models'. Records which were used. */
+        fun tiered(pagasaFallback: Double? = null, sel: (SourceSummary) -> Double?): Double? {
+            primary.filter { sel(it) != null }.takeIf { it.isNotEmpty() }?.let { s ->
+                used += s.map { it.sourceId }; return median(s.map { sel(it)!! })
+            }
+            if (pagasaFallback != null) { used += "pagasa"; return pagasaFallback }
+            others.filter { sel(it) != null }.takeIf { it.isNotEmpty() }?.let { s ->
+                used += s.map { it.sourceId }; return median(s.map { sel(it)!! })
+            }
+            return null
+        }
+
+        val pagasaRain = advisory?.rainLevel?.let { SourcePriority.pagasaRainPct(it).toDouble() }
+        var rain = tiered(pagasaRain) { it.rainMax?.toDouble() }?.roundToInt() ?: 0
+        var tMin = tiered(advisory?.forecastTempMinC?.toDouble()) { it.tempMin }
+        var tMax = tiered(advisory?.forecastTempMaxC?.toDouble()) { it.tempMax }
+        var wind = tiered { it.windMax }?.roundToInt() ?: 0
+        val gust = tiered { it.gustMax }?.roundToInt()
+        var heat = if (window.kind == WindowKind.DAY) tiered { it.heatIndexMax }?.roundToInt() else null
+
+        if (primary.isEmpty()) {
+            if ("pagasa" in used) notes += "ECMWF and Meteoblue unavailable; using PAGASA's forecast"
+            else if (summaries.isNotEmpty()) notes += "ECMWF and Meteoblue unavailable; using other models"
+        }
+        val confidence = confidenceOf(summaries)
 
         if (advisory != null) {
-            // --- Hard floors from official warnings (always win) ---
+            // --- 3. Tropical cyclone: PAGASA always prevails over the models ---
+            if (advisory.cycloneInEffect) {
+                val what = advisory.tropicalCyclone ?: "Tropical cyclone"
+                pagasaRain?.roundToInt()?.let { if (rain != it) { rain = it; notes += "$what: rain set to PAGASA's forecast" } }
+                advisory.forecastTempMinC?.let { tMin = it.toDouble() }
+                advisory.forecastTempMaxC?.let { tMax = it.toDouble() }
+                used += "pagasa"
+            }
+            // --- Official warnings set minimum values ---
             advisory.tcwsLevel?.let { level ->
                 val floorWind = tcwsMinWindKph(level)
                 if (wind < floorWind) { wind = floorWind; notes += "Wind raised to PAGASA Signal No. $level level" }
@@ -70,23 +116,10 @@ class Consolidator(private val cfg: Config = Config()) {
             if (advisory.thunderstormAdvisory && rain < 60) {
                 rain = 60; notes += "Rain chance raised: PAGASA thunderstorm advisory"
             }
-            // --- Heat index: PAGASA's forecast replaces our computed value ---
+            // --- 1. Heat index: PAGASA's iHeatMAP replaces the model estimate ---
             if (window.kind == WindowKind.DAY) advisory.heatIndexForecastC?.let {
-                if (heat != it) notes += "Heat index set to PAGASA forecast (${it}°C)"
+                if (heat != it) notes += "Heat index from PAGASA iHeatMAP (${it}°C)"
                 heat = it
-            }
-            // --- Sources disagree badly → PAGASA's text forecast prevails ---
-            val noWarnings = advisory.tcwsLevel == null && advisory.rainfallWarning == null && !advisory.thunderstormAdvisory
-            if (noWarnings && (confidence == Confidence.LOW || summaries.isEmpty())) {
-                when (advisory.forecastRainLikely) {
-                    true -> if (rain < 60) { rain = 60; notes += "Sources disagree; following PAGASA (rain likely)" }
-                    false -> if (rain > 30) { rain = 30; notes += "Sources disagree; following PAGASA (rain unlikely)" }
-                    // PAGASA says rain is only possible ("isolated", "partly cloudy … rainshowers or
-                    // thunderstorms"): don't let the models call it a near-certainty.
-                    null -> if (advisory.skyCondition != null && rain > 60) {
-                        rain = 60; notes += "Sources disagree; following PAGASA (rain possible)"
-                    }
-                }
             }
         }
 
@@ -99,7 +132,7 @@ class Consolidator(private val cfg: Config = Config()) {
             gustMaxKph = gust,
             heatIndexMaxC = heat,
             confidence = if (summaries.isEmpty()) Confidence.LOW else confidence,
-            sourcesUsed = summaries.map { it.sourceId },
+            sourcesUsed = used.toList(),
             pagasaOverrides = notes,
             pagasa = advisory,
             sourceRain = summaries.mapNotNull { sm -> sm.rainMax?.let { sm.sourceId to it } }.toMap(),

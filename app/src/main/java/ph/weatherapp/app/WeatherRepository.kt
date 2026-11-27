@@ -17,7 +17,7 @@ import ph.weatherapp.core.model.WindowForecast
 import ph.weatherapp.core.pagasa.PagasaFeed
 import ph.weatherapp.core.pagasa.PagasaFeedJson
 import ph.weatherapp.core.pagasa.toAdvisory
-import ph.weatherapp.core.sources.ALL_SOURCES
+import ph.weatherapp.core.sources.sourcesFor
 import ph.weatherapp.core.sources.MetNorway
 import ph.weatherapp.core.suspension.Suspension
 import ph.weatherapp.core.suspension.Suspensions
@@ -41,6 +41,8 @@ object WeatherRepository {
     /** Cities with a backup PAGASA copy on GitHub (from the CDRRMO morning tasks). Used only if the phone can't reach PAGASA. */
     private val PAGASA_FEED_AREAS = setOf(Areas.ISABELA.id)
     private const val MAX_CACHE_AGE_HOURS = 36L
+    /** ECMWF + Meteoblue (if a key was built in) first, then the fallback models. */
+    private val SOURCES = sourcesFor(BuildConfig.METEOBLUE_API_KEY)
 
     data class Forecasts(
         val place: Place,
@@ -98,7 +100,7 @@ object WeatherRepository {
                 return backupUrl?.let { fetchOrCache(dir, "$id-backup", it) }?.takeIf { it.json != null }
             }
 
-            val sourceRaw = ALL_SOURCES.map { s -> async { s to fetchOrCache(dir, s.id, s.url(place.lat, place.lon)) } }
+            val sourceRaw = SOURCES.map { s -> async { s to fetchOrCache(dir, s.id, s.url(place.lat, place.lon)) } }
             val regional = async {
                 pagasa("pagasa-regional", if (hasBackup) "$FEED_ROOT${place.areaId}/regional.json" else null) {
                     area?.let { PagasaClient.regional(context, place, it, now, timeout) }
@@ -148,7 +150,7 @@ object WeatherRepository {
         val place = PlacePrefs.get(context)
         val dir = cacheDir(context, place)
         fun read(folder: File, id: String) = File(folder, "$id.json").takeIf { it.exists() && fresh(it) }
-        val files = ALL_SOURCES.mapNotNull { s -> read(dir, s.id)?.let { s to it } }
+        val files = SOURCES.mapNotNull { s -> read(dir, s.id)?.let { s to it } }
         val sources = files.mapNotNull { (s, f) -> runCatching { s.parse(f.readText(), now) }.getOrNull() }
         if (sources.isEmpty()) return null
         val reg = read(dir, "pagasa-regional") ?: read(dir, "pagasa-regional-backup")

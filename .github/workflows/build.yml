@@ -23,6 +23,8 @@ jobs:
         run: ./gradlew :core:checks --stacktrace
 
       - name: Build test APK
+        env:
+          METEOBLUE_API_KEY: ${{ secrets.METEOBLUE_API_KEY }}
         run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Upload APK
@@ -37,6 +39,7 @@ jobs:
       - name: Build Play Store bundle
         env:
           UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+          METEOBLUE_API_KEY: ${{ secrets.METEOBLUE_API_KEY }}
         if: env.UPLOAD_KEY_PASSWORD != ''
         run: ./gradlew :app:bundleRelease --stacktrace
 

@@ -45,17 +45,34 @@ fun main() {
     check("temp range 31–34", agree.tempMinC == 31 && agree.tempMaxC == 34)
     check("heat index computed for daytime", (agree.heatIndexMaxC ?: 0) >= 40)
 
-    // --- Disagreement → PAGASA prevails ---
+    // --- Source priority (Nov 2026 rule) ---
     val messy = listOf(source("open-meteo", 10, 30.0, 8.0), source("met-no", 80, 30.0, 8.0), source("owm", 40, 30.0, 8.0))
     val noPagasa = c.consolidate(day, messy, null)!!
     check("sources disagree → LOW confidence", noPagasa.confidence == Confidence.LOW)
-    val pagasaRain = PagasaAdvisory(t(3, 5), t(3, 20), forecastRainLikely = true)
-    val withPagasa = c.consolidate(day, messy, pagasaRain)!!
-    check("PAGASA 'rain likely' lifts 40% → 60%", withPagasa.rainChancePct == 60 && withPagasa.pagasaOverrides.isNotEmpty())
-    val pagasaDry = PagasaAdvisory(t(3, 5), t(3, 20), forecastRainLikely = false)
-    check("PAGASA 'rain unlikely' caps at 30%", c.consolidate(day, messy, pagasaDry)!!.rainChancePct == 30)
-    check("PAGASA text forecast does NOT override when sources agree",
-        c.consolidate(day, listOf(source("a", 80, 30.0, 8.0), source("b", 75, 30.0, 8.0)), pagasaDry)!!.rainChancePct == 78)
+    val pagasaLikely = PagasaAdvisory(t(3, 5), t(3, 20), skyCondition = "Cloudy skies with rainshowers and thunderstorms",
+        rainLevel = 2, forecastTempMinC = 25, forecastTempMaxC = 33)
+    val secondary = c.consolidate(day, messy, pagasaLikely)!!
+    check("no ECMWF/Meteoblue → PAGASA (secondary) beats other models: rain 70, temps 25–33",
+        secondary.rainChancePct == 70 && secondary.tempMinC == 25 && secondary.tempMaxC == 33 && "pagasa" in secondary.sourcesUsed)
+    val primaries = listOf(source("ecmwf", 20, 31.0, 10.0), source("meteoblue", 30, 32.0, 12.0), source("gfs", 90, 28.0, 30.0))
+    val prim = c.consolidate(day, primaries, pagasaLikely)!!
+    check("ECMWF + Meteoblue primary: rain 25, PAGASA 'likely' and GFS 90 don't change it",
+        prim.rainChancePct == 25 && prim.sourcesUsed == listOf("ecmwf", "meteoblue"))
+    check("ECMWF + Meteoblue primary: temps and wind from them (32–35°C, 11 km/h)",
+        prim.tempMinC == 32 && prim.tempMaxC == 35 && prim.windMaxKph == 11)
+    val onlyEcmwf = c.consolidate(day, listOf(source("ecmwf", 50, 30.0, 8.0), source("gfs", 90, 30.0, 8.0)), pagasaLikely)!!
+    check("ECMWF alone (no Meteoblue key) still primary", onlyEcmwf.rainChancePct == 50 && onlyEcmwf.sourcesUsed == listOf("ecmwf"))
+    // Tropical cyclone: PAGASA prevails even over the primaries, in both directions
+    val tcDry = PagasaAdvisory(t(3, 5), t(3, 20), rainLevel = 0, tropicalCyclone = "Tropical Storm Ada",
+        forecastTempMinC = 26, forecastTempMaxC = 31)
+    val tc = c.consolidate(day, listOf(source("ecmwf", 85, 30.0, 8.0), source("meteoblue", 75, 30.0, 8.0)), tcDry)!!
+    check("tropical storm active: PAGASA wording prevails over ECMWF/Meteoblue (rain 20, 26–31°C)",
+        tc.rainChancePct == 20 && tc.tempMinC == 26 && tc.tempMaxC == 31 && tc.pagasaOverrides.any { "Tropical Storm Ada" in it })
+    val tcWet = c.consolidate(day, primaries, tcDry.copy(rainLevel = 3))!!
+    check("typhoon with heavy-rain wording → rain 90 despite models at 25", tcWet.rainChancePct == 90)
+    // Heat index: PAGASA first, models only without it
+    val heatPagasa = c.consolidate(day, primaries, PagasaAdvisory(t(3, 5), t(3, 20), heatIndexForecastC = 38))!!
+    check("heat index: PAGASA iHeatMAP 38 replaces the model estimate", heatPagasa.heatIndexMaxC == 38)
 
     // --- Warnings always win ---
     val signal2 = PagasaAdvisory(t(3, 0), t(3, 23), tcwsLevel = 2)
@@ -63,7 +80,7 @@ fun main() {
     check("Signal No. 2 → rain ≥ 80 and wind ≥ 62", storm.rainChancePct >= 80 && storm.windMaxKph >= 62)
     check("Signal → URGENT recommendation first", Recommender.recommend(storm).first().code == "TCWS")
     val orange = PagasaAdvisory(t(3, 0), t(3, 23), rainfallWarning = RainfallWarning.ORANGE)
-    check("Orange rainfall warning → rain ≥ 85", c.consolidate(day, messy, orange)!!.rainChancePct >= 85)
+    check("Orange rainfall warning → rain ≥ 85 (warnings still set floors)", c.consolidate(day, primaries, orange)!!.rainChancePct >= 85)
     val expired = PagasaAdvisory(t(1, 0), t(1, 12), tcwsLevel = 3)
     check("expired PAGASA advisory is ignored", c.consolidate(day, messy, expired)!!.pagasa == null)
 

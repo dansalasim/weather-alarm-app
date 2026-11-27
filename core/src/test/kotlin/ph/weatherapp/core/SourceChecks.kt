@@ -49,7 +49,7 @@ fun main() {
     // --- Both sources through the engine ---
     val day = Windows.current(ZonedDateTime.of(2026, 11, 2, 9, 0, 0, 0, MANILA))
     val f = Consolidator().consolidate(day, listOf(a, b), null)!!
-    expect("engine uses both sources", f.sourcesUsed == listOf("open-meteo", "met-norway"))
+    expect("engine uses both sources (no primary available)", f.sourcesUsed.toSet() == setOf("open-meteo", "met-norway"))
     expect("Open-Meteo's rain chance not counted (it repeats GFS); MET's 70 used", f.rainChancePct == 70)
     println("   Day forecast: rain ${f.rainChancePct}%, ${f.tempMinC}–${f.tempMaxC}°C, wind ${f.windMaxKph} km/h, HI ${f.heatIndexMaxC}°C, ${f.confidence}")
 
@@ -85,7 +85,36 @@ fun main() {
         Consolidator().consolidate(blk, listOf(showers), null)!!.rainChancePct == 40)
     expect("ensemble: temperature from control run, not members", e.points[0].tempC == 29.5)
     expect("ensemble: missing gusts stay empty", e.points[0].gustKph == null && e.points[0].windKph == 9.0)
-    expect("four sources registered", ALL_SOURCES.map { it.id } == listOf("ecmwf", "gfs", "open-meteo", "met-norway"))
+    expect("four sources registered without a Meteoblue key", ALL_SOURCES.map { it.id } == listOf("ecmwf", "gfs", "open-meteo", "met-norway"))
+    expect("Meteoblue added second when a key is set", sourcesFor("k").map { it.id } == listOf("ecmwf", "meteoblue", "gfs", "open-meteo", "met-norway"))
+    expect("blank key → no Meteoblue", sourcesFor(" ").none { it.id == "meteoblue" })
+
+    // --- Meteoblue basic-1h: local times "yyyy-MM-dd HH:mm", km/h wind, no gusts ---
+    val mbHours = (0 until 24).joinToString(",") { "\"2026-11-02 %02d:00\"".format(it) }
+    fun mbSeries(f: (Int) -> String) = (0 until 24).joinToString(",") { f(it) }
+    val mbJson = """{"metadata":{"name":"","latitude":6.70,"longitude":121.98,"utc_timeoffset":8.0,"modelrun_utc":"2026-11-02 00:00"},
+      "units":{"time":"YYYY-MM-DD hh:mm","temperature":"C","windspeed":"km/h"},
+      "data_1h":{"time":[$mbHours],"temperature":[${mbSeries { if (it in 11..14) "32.4" else "27.1" }}],
+        "relativehumidity":[${mbSeries { "78" }}],"precipitation":[${mbSeries { "0.0" }}],
+        "precipitation_probability":[${mbSeries { if (it in 14..16) "55" else "10" }}],
+        "windspeed":[${mbSeries { "14.4" }}]}}"""
+    val mb = Meteoblue("k").parse(mbJson, now)
+    expect("Meteoblue: 24 points, Manila local", mb.points.size == 24 && mb.points[6].time.hour == 6 && mb.points[6].time.zone == MANILA)
+    expect("Meteoblue: values read", mb.points[15].rainChancePct == 55 && mb.points[12].tempC == 32.4 &&
+        mb.points[0].windKph == 14.4 && mb.points[0].humidityPct == 78 && mb.points[0].gustKph == null)
+    expect("Meteoblue: API error is reported", runCatching { Meteoblue("k").parse("""{"error_message":"API key invalid"}""", now) }
+        .exceptionOrNull()?.message?.contains("API key invalid") == true)
+    expect("Meteoblue URL: basic-1h, km/h, Manila time, key", Meteoblue("abc").url(6.7032, 121.9838).let {
+        it.startsWith("https://my.meteoblue.com/packages/basic-1h?apikey=abc&lat=6.7032&lon=121.9838") &&
+            it.contains("windspeed=kmh") && it.contains("tz=Asia%2FManila") })
+
+    // --- Priority: ECMWF + Meteoblue together beat the other models ---
+    val ecm = SourceForecast("ecmwf", now, mb.points.map { it.copy(rainChancePct = 30, tempC = (it.tempC ?: 0.0) + 1) })
+    val both = Consolidator().consolidate(day, listOf(a, b, ecm, mb), null)!!
+    expect("ECMWF + Meteoblue used; others only for gusts (Meteoblue basic has none)",
+        both.sourcesUsed.take(2) == listOf("ecmwf", "meteoblue") && both.gustMaxKph == 22)
+    expect("rain = median of ECMWF 30 and Meteoblue 55 → 43 (MET's 70 ignored)", both.rainChancePct == 43)
+    expect("every source's own rain still logged for the accuracy table", both.sourceRain.keys == setOf("met-norway", "ecmwf", "meteoblue"))
     expect("ECMWF URL uses the ensemble API", EcmwfEnsemble.url(6.7, 121.98).contains("ensemble-api.open-meteo.com") &&
         EcmwfEnsemble.url(6.7, 121.98).contains("models=ecmwf_ifs025"))
 

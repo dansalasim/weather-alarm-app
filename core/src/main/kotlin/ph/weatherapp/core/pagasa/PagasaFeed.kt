@@ -44,9 +44,18 @@ data class HeatIndexForecast(
     val location: String,                     // "Brgy. Sunrise Village, City of Isabela"
     val date: LocalDate,
     val hourlyC: Map<Int, Int>,               // hour (8..17) → heat index °C
+    /** iHeatMAP issuance the values come from (the same one the CDRRMO advisory uses). */
+    val issuanceDate: LocalDate? = null,
+    /** PAGASA's own issue time for that issuance, as PAGASA gives it; null when not published. */
+    val issuanceTime: String? = null,
+    /** Every day in the issuance (today, tomorrow, ...), so tomorrow also comes from PAGASA. */
+    val byDate: Map<LocalDate, Map<Int, Int>> = emptyMap(),
 ) {
     val peakC: Int? get() = hourlyC.values.maxOrNull()
     val peakHour: Int? get() = hourlyC.maxByOrNull { it.value }?.key
+
+    /** PAGASA's hourly values for [d], or empty if this issuance doesn't cover it. */
+    fun hourlyFor(d: LocalDate): Map<Int, Int> = if (d == date) hourlyC else byDate[d].orEmpty()
 }
 
 data class Warnings(
@@ -54,6 +63,8 @@ data class Warnings(
     val rainfallWarning: RainfallWarning? = null,
     val thunderstormAdvisory: Boolean = false,
     val validUntil: ZonedDateTime? = null,
+    /** Tropical depression/storm/typhoon PAGASA names as affecting the area, e.g. "Tropical Storm Ada". */
+    val tropicalCyclone: String? = null,
 )
 
 /** PAGASA's sky-condition wording, reduced to how likely rain is. */
@@ -99,20 +110,26 @@ fun PagasaFeed.toAdvisory(window: ForecastWindow? = null): PagasaAdvisory {
     val heat = when {
         heatIndex == null -> null
         window == null -> heatIndex.peakC
-        window.kind != WindowKind.DAY || heatIndex.date != window.start.toLocalDate() -> null
+        window.kind != WindowKind.DAY -> null
         else -> {
             val endHour = if (window.end.hour == 0) 24 else window.end.hour
-            heatIndex.hourlyC.filterKeys { it >= window.start.hour && it < endHour }.values.maxOrNull()
+            heatIndex.hourlyFor(window.start.toLocalDate())
+                .filterKeys { it >= window.start.hour && it < endHour }.values.maxOrNull()
         }
     }
+    val night = window?.kind == WindowKind.NIGHT
     return PagasaAdvisory(
         issuedAt = listOfNotNull(regional?.issuedAt, heatIndex?.issuedAt).minOrNull() ?: updatedAt,
         validUntil = warnings.validUntil ?: regional?.validUntil,
         tcwsLevel = warnings.tcwsLevel,
         rainfallWarning = warnings.rainfallWarning,
         thunderstormAdvisory = warnings.thunderstormAdvisory,
+        tropicalCyclone = warnings.tropicalCyclone,
         heatIndexForecastC = heat,
         skyCondition = sky,
+        rainLevel = outlook?.ordinal,
+        forecastTempMinC = if (night) regional?.tonightMinC ?: regional?.tempMinC else regional?.tempMinC,
+        forecastTempMaxC = if (night) regional?.tonightMaxC ?: regional?.tempMaxC else regional?.tempMaxC,
         forecastRainLikely = when (outlook) {
             RainOutlook.LIKELY, RainOutlook.VERY_LIKELY -> true
             RainOutlook.UNLIKELY -> false
@@ -155,19 +172,24 @@ object PagasaFeedJson {
             rainfallWarning = w?.str("rainfallWarning")?.uppercase()?.let { c -> RainfallWarning.entries.firstOrNull { it.name == c } },
             thunderstormAdvisory = w?.bool("thunderstormAdvisory") ?: false,
             validUntil = w?.time("validUntil"),
+            tropicalCyclone = w?.str("tropicalCyclone"),
         )
 
         val heat = h?.let { o ->
-            val hourly = (o["hourlyC"] as? JsonObject)?.mapNotNull { (k, v) ->
-                val hour = k.toIntOrNull(); val c = (v as? JsonPrimitive)?.doubleOrNull
-                if (hour != null && c != null) hour to Math.round(c).toInt() else null
-            }?.toMap().orEmpty()
+            val hourly = hoursOf(o["hourlyC"])
             val date = o.str("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val byDate = (o["hourlyByDate"] as? JsonObject)?.mapNotNull { (d, hours) ->
+                val day = runCatching { LocalDate.parse(d) }.getOrNull() ?: return@mapNotNull null
+                day to hoursOf(hours)
+            }?.filter { it.second.isNotEmpty() }?.toMap().orEmpty()
             if (hourly.isEmpty() || date == null) null else HeatIndexForecast(
                 issuedAt = o.time("issuedAt") ?: now,
                 location = o.str("location") ?: "",
                 date = date,
                 hourlyC = hourly,
+                issuanceDate = o.str("issuanceDate")?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                issuanceTime = o.str("issuanceTime"),
+                byDate = byDate,
             )
         }
 
@@ -179,6 +201,11 @@ object PagasaFeedJson {
             updatedAt = listOfNotNull(regional?.issuedAt, heat?.issuedAt).maxOrNull() ?: now,
         )
     }
+
+    private fun hoursOf(el: JsonElement?): Map<Int, Int> = (el as? JsonObject)?.mapNotNull { (k, v) ->
+        val hour = k.toIntOrNull(); val c = (v as? JsonPrimitive)?.doubleOrNull
+        if (hour != null && c != null) hour to Math.round(c).toInt() else null
+    }?.toMap().orEmpty()
 
     private fun JsonObject.prim(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }
     private fun JsonObject.str(k: String) = prim(k)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }

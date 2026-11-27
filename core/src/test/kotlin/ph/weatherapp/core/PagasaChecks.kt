@@ -45,17 +45,18 @@ fun main() {
     ok("Oct 28 → PAGASA says rain possible (not committing)", adv.forecastRainLikely == null)
     ok("Oct 28 → heat index 34 → Extreme Caution", HeatIndex.level(adv.heatIndexForecastC!!) == HeatIndexLevel.EXTREME_CAUTION)
 
-    // Gridded sources that disagree badly: PAGASA should settle it
+    // Day-to-day: ECMWF + Meteoblue are primary; PAGASA is secondary (GFS etc. only as fallback)
     val day = ForecastWindow(WindowKind.DAY, at(10, 28, 6), at(10, 28, 18))
     fun src(id: String, rain: Int) = SourceForecast(id, at(10, 28, 4),
         (0 until 12).map { HourlyPoint(at(10, 28, 6).plusHours(it.toLong()), rain, 31.0, 12.0, 18.0, 70) })
-    val f = Consolidator().consolidate(day, listOf(src("open-meteo", 15), src("met-no", 70), src("owm", 35)), adv)!!
-    ok("Oct 28 consolidated: 'possible' doesn't push rain up (median 35%)", f.rainChancePct == 35)
-    val wetModels = Consolidator().consolidate(day, listOf(src("a", 95), src("b", 30), src("c", 90)), adv)!!
-    ok("Oct 28: models at 90% but PAGASA only 'possible' → capped at 60%", wetModels.rainChancePct == 60)
+    val f = Consolidator().consolidate(day, listOf(src("ecmwf", 15), src("gfs", 70), src("meteoblue", 35)), adv)!!
+    ok("Oct 28 consolidated: ECMWF + Meteoblue decide (median 25%), GFS ignored", f.rainChancePct == 25 &&
+        f.sourcesUsed.toSet() == setOf("ecmwf", "meteoblue"))
+    val wetModels = Consolidator().consolidate(day, listOf(src("ecmwf", 95), src("gfs", 30), src("meteoblue", 90)), adv)!!
+    ok("Oct 28: ECMWF + Meteoblue at 90%+ stand; PAGASA 'possible' is only secondary", wetModels.rainChancePct == 93)
     ok("Oct 28 consolidated: heat index uses iHeatMAP 34°C", f.heatIndexMaxC == 34)
     val recs = Recommender.recommend(f).map { it.code }
-    ok("Oct 28 advice includes heat, no umbrella at 35%", recs.contains("HEAT_HIGH") && recs.none { it.startsWith("UMBRELLA") })
+    ok("Oct 28 advice includes heat, no umbrella at 25%", recs.contains("HEAT_HIGH") && recs.none { it.startsWith("UMBRELLA") })
     println("   Oct 28 advice: $recs  |  notes: ${f.pagasaOverrides}")
 
     // --- Oct 22: heat only; peak 33 at 11 AM ---

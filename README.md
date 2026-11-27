@@ -1,8 +1,9 @@
 # Weather Alarm PH
 
 An Android weather app for students, teachers and workers in the Philippines:
-a 12-hour day (6 AM–6 PM) and night (6 PM–6 AM) forecast built from several free
-sources, with **PAGASA prevailing** when sources disagree, practical advice
+a 12-hour day (6 AM–6 PM) and night (6 PM–6 AM) forecast. **ECMWF and Meteoblue** are the primary
+sources for day-to-day weather, with PAGASA second; **PAGASA iHeatMAP** is primary for the heat index;
+and **PAGASA always prevails for tropical cyclones** (see `core/ENGINE.md`). Practical advice
 (umbrella, water, heat, wind) in English and Filipino, and a full-screen alarm.
 
 ## Project layout
@@ -29,6 +30,7 @@ sources, with **PAGASA prevailing** when sources disagree, practical advice
 - [ ] Voice readout, premium (Google Play Billing)
 
 ## Data sources and terms
+- **Meteoblue:** needs an API key (repository secret `METEOBLUE_API_KEY`); check its terms before commercial use.
 - **Open-Meteo:** the free API is for non-commercial use. The paid app will need their commercial plan.
 - **MET Norway:** free under CC BY 4.0; attribution and an identifying User-Agent are required.
 - **DOST-PAGASA:** regional forecast, warnings and iHeatMAP. Seek PAGASA's permission before commercial use.

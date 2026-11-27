@@ -27,7 +27,7 @@ fun main() {
     val e1 = AccuracyLog.entryFrom(f, "City of Isabela", at(8, 5))
     var log = AccuracyLog.add(emptyList(), e1)
     log = AccuracyLog.add(log, e1.copy(appRainPct = 99))
-    t("one entry per day, first one kept", log.size == 1 && log[0].appRainPct == 50)
+    t("one entry per day, first one kept (ECMWF primary → 20%)", log.size == 1 && log[0].appRainPct == 20)
 
     // When to ask
     t("not asked before 5 PM", AccuracyLog.toAsk(log, at(8, 16)) == null)

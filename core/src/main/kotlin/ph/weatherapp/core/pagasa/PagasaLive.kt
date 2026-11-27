@@ -296,32 +296,40 @@ object PagasaLive {
 
     /**
      * iHeatMAP responses → feed heat.json. [pixelJson] has values [{date, time "HH:MM", value}, ...]
-     * covering several days; only today's hours are kept. Null when today has no values.
+     * covering several days. Today's hours go in "hourlyC" (as before); every day, tomorrow included,
+     * goes in "hourlyByDate" so the app never swaps PAGASA for a model estimate after 6 PM.
+     * "issuedAt" is when the phone fetched it; PAGASA's issuance is "issuanceDate" (+ "issuanceTime"
+     * when iHeatMAP publishes one). Null when today has no values.
      */
-    fun heatFeedJson(issuanceDate: String?, pixelJson: String, location: String, now: ZonedDateTime): String? {
+    fun heatFeedJson(
+        issuanceDate: String?, pixelJson: String, location: String, now: ZonedDateTime, issuanceTime: String? = null,
+    ): String? {
         val root = runCatching { Json.parseToJsonElement(pixelJson).jsonObject }.getOrNull() ?: return null
         val values = (root["values"] as? JsonArray) ?: return null
         val today = now.toLocalDate()
-        val hourly = sortedMapOf<Int, Int>()
+        val byDate = sortedMapOf<LocalDate, java.util.SortedMap<Int, Int>>()
         for (v in values) {
             val o = v as? JsonObject ?: continue
             val date = o.s("date")?.let { parseDay(it) } ?: continue
-            if (date != today) continue
+            if (date.isBefore(today)) continue
             val hour = o.s("time")?.take(2)?.toIntOrNull() ?: continue
             val c = (o["value"] as? JsonPrimitive)?.doubleOrNull ?: continue
-            hourly[hour] = Math.round(c).toInt()
+            byDate.getOrPut(date) { sortedMapOf() }[hour] = Math.round(c).toInt()
         }
-        if (hourly.isEmpty()) return null
+        val hourly = byDate[today] ?: return null
         val issuance = issuanceDate?.let { parseDay(it) }
+        fun hours(m: Map<Int, Int>) = buildJsonObject { m.forEach { (h, c) -> put(h.toString(), c) } }
         val out = buildJsonObject {
             put("part", "heatIndex")
             put("source", "DOST-PAGASA iHeatMAP (ECMWF-based)")
-            put("issuedAt", (issuance?.atTime(5, 0)?.atZone(MANILA) ?: now).format(ISO))
+            put("issuedAt", now.format(ISO))
             put("issuanceDate", issuance?.toString())
+            put("issuanceTime", issuanceTime)
             put("stale", issuance != today)
             put("location", location)
             put("date", today.toString())
-            put("hourlyC", buildJsonObject { hourly.forEach { (h, c) -> put(h.toString(), c) } })
+            put("hourlyC", hours(hourly))
+            put("hourlyByDate", buildJsonObject { byDate.forEach { (d, m) -> put(d.toString(), hours(m)) } })
         }
         return out.toString()
     }
@@ -339,6 +347,16 @@ object PagasaLive {
 
     fun issuanceDate(currentDateJson: String): String? = runCatching {
         Json.parseToJsonElement(currentDateJson).jsonObject.s("latest_issuance_date")
+    }.getOrNull()
+
+    /**
+     * PAGASA's issue time for the latest issuance, if /current-date gives one (any field other than
+     * latest_issuance_date whose name mentions issue/time/update/creat). Shown as given; never invented.
+     */
+    fun issuanceTime(currentDateJson: String): String? = runCatching {
+        val o = Json.parseToJsonElement(currentDateJson).jsonObject
+        o.keys.filter { it != "latest_issuance_date" && Regex("issu|time|updat|creat", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            .firstNotNullOfOrNull { o.s(it) }
     }.getOrNull()
 
     private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.takeIf { it.isNotBlank() }
