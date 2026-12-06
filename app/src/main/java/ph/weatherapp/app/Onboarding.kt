@@ -67,7 +67,7 @@ fun LandingScreen(onUnderstand: () -> Unit, onDontShowAgain: () -> Unit) {
                     Text("Disclaimer", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Para("Weather Alarm PH gives forecasts, which are predictions and not guarantees. Weather can change quickly, so actual conditions in your area may differ from what the app shows.")
-                Para("We use data from established weather authorities: PAGASA, ECMWF, and GFS. When they disagree, PAGASA's data prevails. Weather Alarm PH is an independent app and is not affiliated with or endorsed by PAGASA or any government agency.")
+                Para("We use data from established weather authorities: PAGASA and ECMWF (through Open-Meteo). ECMWF leads the day-to-day forecast, PAGASA leads the heat index, and PAGASA's signals and warnings always take priority. Weather Alarm PH is an independent app and is not affiliated with or endorsed by PAGASA or any government agency.")
                 Para("Recommendations such as \"bring an umbrella\" are general tips, not professional advice. Suspension notices come from official LGU announcements, but always confirm them with your LGU, school, or employer. Alarms may not ring if your phone is off, silenced, or restricting the app.")
                 Text(
                     buildAnnotatedString {

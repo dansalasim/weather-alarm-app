@@ -57,6 +57,20 @@ fun main() {
     check("PAGASA text forecast does NOT override when sources agree",
         c.consolidate(day, listOf(source("a", 80, 30.0, 8.0), source("b", 75, 30.0, 8.0)), pagasaDry)!!.rainChancePct == 78)
 
+    // --- Priority (Dec 2026): ECMWF leads day-to-day; PAGASA next; PAGASA heat index first ---
+    val ecLead = c.consolidate(day, listOf(source("ecmwf", 20, 29.0, 10.0), source("open-meteo", 90, 33.0, 30.0)), pagasaRain)!!
+    check("ECMWF leads rain even when PAGASA says likely", ecLead.rainChancePct == 20 && ecLead.pagasaOverrides.isEmpty())
+    check("ECMWF leads temperature and wind", ecLead.tempMaxC == 32 && ecLead.windMaxKph == 10)
+    check("ECMWF at 20% → MEDIUM confidence", ecLead.confidence == Confidence.MEDIUM)
+    val noRainData = SourceForecast("open-meteo", t(2, 17), source("open-meteo", 0, 30.0, 8.0).points, rainUsable = false)
+    check("no ECMWF → PAGASA 'likely' sets 70%", c.consolidate(day, listOf(noRainData), pagasaRain)!!.rainChancePct == 70)
+    check("no ECMWF → PAGASA 'unlikely' sets 10%", c.consolidate(day, listOf(noRainData), pagasaDry)!!.rainChancePct == 10)
+    val pagasaHeat = PagasaAdvisory(t(3, 5), t(3, 20), heatIndexForecastC = 36)
+    check("heat index: PAGASA first over ECMWF", c.consolidate(day, listOf(source("ecmwf", 20, 29.0, 10.0)), pagasaHeat)!!.heatIndexMaxC == 36)
+    check("heat index: ECMWF when PAGASA has none", (c.consolidate(day, listOf(source("ecmwf", 20, 29.0, 10.0)), null)!!.heatIndexMaxC ?: 0) > 0)
+    val ecStorm = c.consolidate(day, listOf(source("ecmwf", 10, 29.0, 10.0)), PagasaAdvisory(t(3, 0), t(3, 23), tcwsLevel = 1))!!
+    check("storm signal: PAGASA overrides ECMWF", ecStorm.rainChancePct >= 80 && ecStorm.windMaxKph >= 39)
+
     // --- Warnings always win ---
     val signal2 = PagasaAdvisory(t(3, 0), t(3, 23), tcwsLevel = 2)
     val storm = c.consolidate(day, listOf(source("a", 30, 29.0, 20.0), source("b", 35, 29.0, 22.0)), signal2)!!

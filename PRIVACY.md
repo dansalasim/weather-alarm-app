@@ -31,15 +31,13 @@ The forecast is read aloud using your phone's text-to-speech engine. The text is
 
 | Service | What it receives | Why |
 |---|---|---|
-| Open-Meteo (open-meteo.com) | Coordinates, internet (IP) address | Forecast data (including ECMWF and GFS models) |
-| MET Norway (api.met.no) | Coordinates, internet (IP) address | Forecast data |
+| Open-Meteo (open-meteo.com) | Coordinates, internet (IP) address | Forecast data (ECMWF model) |
 | GitHub (raw.githubusercontent.com) | Internet (IP) address | Downloads the daily DOST-PAGASA information and suspension announcements published for the app |
 | Google AdMob (free version only) | Device and ad identifiers, IP address, app usage and ad interactions | Showing and measuring ads |
 | Google Play | Your Google account and purchase details | Processing Premium subscriptions |
 
 Like any website, these services may record your IP address when the app connects to them. Their own privacy policies apply:
 - Open-Meteo: https://open-meteo.com/en/terms
-- MET Norway: https://api.met.no/doc/TermsOfService
 - GitHub: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 - Google (AdMob and Play): https://policies.google.com/privacy and https://policies.google.com/technologies/partner-sites
 

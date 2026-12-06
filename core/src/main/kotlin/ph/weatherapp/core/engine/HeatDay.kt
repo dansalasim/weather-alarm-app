@@ -9,8 +9,8 @@ import kotlin.math.roundToInt
 
 /**
  * The day's heat index, for the heat card: peak, its PAGASA category, and the hours at that
- * category. PAGASA iHeatMAP prevails; without it, estimated from the forecast models
- * (median across sources, hour by hour, 6 AM to 6 PM).
+ * category. PAGASA iHeatMAP comes first; without it, estimated from ECMWF (or, if ECMWF is
+ * missing, the median of the backup sources), hour by hour, 6 AM to 6 PM.
  */
 data class HeatDay(
     val date: LocalDate,
@@ -39,7 +39,8 @@ object HeatDays {
 
     private fun modelHourly(date: LocalDate, sources: List<SourceForecast>): Map<Int, Int> {
         val byHour = sortedMapOf<Int, MutableList<Double>>()
-        for (s in sources) for (p in s.points) {
+        val use = sources.filter { it.sourceId == Consolidator.PRIMARY_SOURCE }.ifEmpty { sources }
+        for (s in use) for (p in s.points) {
             val t = p.time.withZoneSameInstant(MANILA)
             if (t.toLocalDate() != date || t.hour !in 6..18) continue
             val c = p.tempC ?: continue

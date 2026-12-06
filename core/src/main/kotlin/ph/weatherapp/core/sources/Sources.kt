@@ -136,7 +136,12 @@ class OpenMeteoEnsemble(
 val EcmwfEnsemble = OpenMeteoEnsemble("ecmwf", "ecmwf_ifs025")
 val GfsEnsemble = OpenMeteoEnsemble("gfs", "gfs025")
 
-val ALL_SOURCES: List<WeatherSource> = listOf(EcmwfEnsemble, GfsEnsemble, OpenMeteo, MetNorway)
+/**
+ * Sources the app fetches (Dec 2026): ECMWF leads; Open-Meteo's standard forecast is only a
+ * backup for temperature and wind if the ECMWF request fails. PAGASA is read separately.
+ * GFS and MET Norway are kept here but no longer fetched.
+ */
+val ALL_SOURCES: List<WeatherSource> = listOf(EcmwfEnsemble, OpenMeteo)
 
 private fun JsonObject.arr(k: String): JsonArray = this[k]?.jsonArray ?: JsonArray(emptyList())
 private fun JsonArray.num(i: Int): Double? = getOrNull(i)?.let { if (it is JsonNull) null else it.jsonPrimitive.doubleOrNull }

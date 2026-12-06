@@ -10,10 +10,13 @@ import kotlin.math.roundToInt
  *  1. For each source, summarize its hours inside the window. Rain chance for an ensemble =
  *     share of runs with at least [Config.blockRainMm] of rain in the WHOLE block (so drizzle
  *     and single wet hours don't count); other sources use their highest hourly chance.
- *  2. Combine sources with the MEDIAN, so one wild source can't drag the result.
- *  3. Measure how much the sources agree → confidence.
- *  4. Apply PAGASA: warnings set minimum values, and when the sources
- *     disagree badly, PAGASA's own forecast decides.
+ *  2. Source priority (Dec 2026):
+ *     - Day-to-day weather and rain: ECMWF first. Only when ECMWF is missing do the backup
+ *       sources (median) and PAGASA's text forecast decide.
+ *     - Heat index: PAGASA first, then ECMWF.
+ *     - Storms, signals and PAGASA warnings: always PAGASA (they set minimum values).
+ *  3. Confidence: with ECMWF, how strongly its ensemble runs agree; otherwise how much the
+ *     backup sources agree.
  */
 class Consolidator(private val cfg: Config = Config()) {
 
@@ -45,15 +48,22 @@ class Consolidator(private val cfg: Config = Config()) {
         val advisory = pagasa?.takeIf { it.isValidAt(window.start) || it.isValidAt(window.end.minusHours(1)) }
         if (summaries.isEmpty() && advisory == null) return null
 
-        var rain = median(summaries.mapNotNull { it.rainMax?.toDouble() })?.roundToInt() ?: 0
-        val tMin = median(summaries.mapNotNull { it.tempMin })
-        val tMax = median(summaries.mapNotNull { it.tempMax })
-        var wind = median(summaries.mapNotNull { it.windMax })?.roundToInt() ?: 0
-        val gust = median(summaries.mapNotNull { it.gustMax })?.roundToInt()
-        var heat = if (window.kind == WindowKind.DAY)
-            median(summaries.mapNotNull { it.heatIndexMax })?.roundToInt() else null
+        // ECMWF leads; each value falls back to the backup sources only if ECMWF lacks it.
+        val lead = summaries.firstOrNull { it.sourceId == PRIMARY_SOURCE }
+        val backups = summaries.filter { it !== lead }
+        fun pick(f: (SourceSummary) -> Double?): Double? =
+            lead?.let(f) ?: median(backups.mapNotNull(f))
 
-        val confidence = confidenceOf(summaries)
+        val leadRain = lead?.rainMax
+        val rainKnown = leadRain != null || backups.any { it.rainMax != null }
+        var rain = pick { it.rainMax?.toDouble() }?.roundToInt() ?: 0
+        val tMin = pick { it.tempMin }
+        val tMax = pick { it.tempMax }
+        var wind = pick { it.windMax }?.roundToInt() ?: 0
+        val gust = pick { it.gustMax }?.roundToInt()
+        var heat = if (window.kind == WindowKind.DAY) pick { it.heatIndexMax }?.roundToInt() else null
+
+        val confidence = if (leadRain != null) ensembleConfidence(leadRain) else confidenceOf(backups)
         val notes = mutableListOf<String>()
 
         if (advisory != null) {
@@ -75,9 +85,16 @@ class Consolidator(private val cfg: Config = Config()) {
                 if (heat != it) notes += "Heat index set to PAGASA forecast (${it}°C)"
                 heat = it
             }
-            // --- Sources disagree badly → PAGASA's text forecast prevails ---
+            // --- ECMWF missing: PAGASA's text forecast is next in line for rain ---
             val noWarnings = advisory.tcwsLevel == null && advisory.rainfallWarning == null && !advisory.thunderstormAdvisory
-            if (noWarnings && (confidence == Confidence.LOW || summaries.isEmpty())) {
+            if (noWarnings && leadRain == null && !rainKnown) {
+                val fromText = when (advisory.forecastRainLikely) {
+                    true -> 70
+                    false -> 10
+                    null -> if (advisory.skyCondition != null) 40 else null
+                }
+                if (fromText != null) { rain = fromText; notes += "No ECMWF rain data; following PAGASA's forecast" }
+            } else if (noWarnings && leadRain == null && (confidence == Confidence.LOW || summaries.isEmpty())) {
                 when (advisory.forecastRainLikely) {
                     true -> if (rain < 60) { rain = 60; notes += "Sources disagree; following PAGASA (rain likely)" }
                     false -> if (rain > 30) { rain = 30; notes += "Sources disagree; following PAGASA (rain unlikely)" }
@@ -133,6 +150,13 @@ class Consolidator(private val cfg: Config = Config()) {
         return Math.round(100.0 * wet / n).toInt()
     }
 
+    /** One ensemble: near 0% or 100% means its runs agree; near 50% means they're split. */
+    private fun ensembleConfidence(rainPct: Int): Confidence = when {
+        rainPct <= 15 || rainPct >= 85 -> Confidence.HIGH
+        rainPct <= 30 || rainPct >= 70 -> Confidence.MEDIUM
+        else -> Confidence.LOW
+    }
+
     private fun confidenceOf(s: List<SourceSummary>): Confidence {
         if (s.size < 2) return Confidence.LOW
         val rainSpread = spread(s.mapNotNull { it.rainMax?.toDouble() })
@@ -145,6 +169,9 @@ class Consolidator(private val cfg: Config = Config()) {
     }
 
     companion object {
+        /** The model that leads day-to-day weather and rain. */
+        const val PRIMARY_SOURCE = "ecmwf"
+
         /** Lower bound of the wind range for each PAGASA Tropical Cyclone Wind Signal. */
         fun tcwsMinWindKph(level: Int): Int = when (level) {
             1 -> 39; 2 -> 62; 3 -> 89; 4 -> 118; else -> 185

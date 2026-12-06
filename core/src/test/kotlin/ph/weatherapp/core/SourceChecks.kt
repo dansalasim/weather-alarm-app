@@ -85,7 +85,7 @@ fun main() {
         Consolidator().consolidate(blk, listOf(showers), null)!!.rainChancePct == 40)
     expect("ensemble: temperature from control run, not members", e.points[0].tempC == 29.5)
     expect("ensemble: missing gusts stay empty", e.points[0].gustKph == null && e.points[0].windKph == 9.0)
-    expect("four sources registered", ALL_SOURCES.map { it.id } == listOf("ecmwf", "gfs", "open-meteo", "met-norway"))
+    expect("app fetches ECMWF, with Open-Meteo as backup", ALL_SOURCES.map { it.id } == listOf("ecmwf", "open-meteo"))
     expect("ECMWF URL uses the ensemble API", EcmwfEnsemble.url(6.7, 121.98).contains("ensemble-api.open-meteo.com") &&
         EcmwfEnsemble.url(6.7, 121.98).contains("models=ecmwf_ifs025"))
 

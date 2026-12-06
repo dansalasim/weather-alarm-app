@@ -287,7 +287,7 @@ fun ForecastScreen(resumes: Int, onEditProfile: () -> Unit) {
                     }.padding(vertical = 2.dp),
                 )
                 Text(
-                    "DOST-PAGASA (live) · ECMWF · GFS · Open-Meteo · MET Norway (CC BY 4.0)" +
+                    "DOST-PAGASA (live) · ECMWF via Open-Meteo" +
                         (if (r.fromCache) "\n" + (if (en) "Offline · saved " else "Offline · naka-save ") +
                             r.fetchedAt.format(DateTimeFormatter.ofPattern("h:mm a")) else "") +
                         (if (r.failures.isNotEmpty() && !r.fromCache) "\nNot reached: " + r.failures.joinToString(", ") else ""),
@@ -1174,9 +1174,9 @@ private fun Pill(icon: ImageVector, text: String) {
 @Composable
 private fun ConfidenceDot(c: Confidence, en: Boolean) {
     val (color, label) = when (c) {
-        Confidence.HIGH -> Teal to (if (en) "Sources agree" else "Nagkakasundo")
-        Confidence.MEDIUM -> Amber to (if (en) "Mostly agree" else "Halos magkasundo")
-        Confidence.LOW -> Orange to (if (en) "Sources differ" else "Magkaiba")
+        Confidence.HIGH -> Teal to (if (en) "High confidence" else "Mataas ang kumpiyansa")
+        Confidence.MEDIUM -> Amber to (if (en) "Medium confidence" else "Katamtaman ang kumpiyansa")
+        Confidence.LOW -> Orange to (if (en) "Low confidence" else "Mababa ang kumpiyansa")
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).background(color, CircleShape))

@@ -1,8 +1,10 @@
 # Weather Alarm PH
 
 An Android weather app for students, teachers and workers in the Philippines:
-a 12-hour day (6 AM–6 PM) and night (6 PM–6 AM) forecast built from several free
-sources, with **PAGASA prevailing** when sources disagree, practical advice
+a 12-hour day (6 AM–6 PM) and night (6 PM–6 AM) forecast built from PAGASA and ECMWF
+(via Open-Meteo). **Source priority:** day-to-day weather and rain → ECMWF first, then
+PAGASA; heat index → PAGASA first, then ECMWF; storms, signals and warnings → always
+PAGASA. The app also gives practical advice
 (umbrella, water, heat, wind) in English and Filipino, and a full-screen alarm.
 
 ## Project layout
